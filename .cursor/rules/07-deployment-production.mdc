@@ -1,0 +1,283 @@
+---
+globs: Dockerfile,docker-compose.yml,.env.production
+description: "Deploy e configuração de produção para API de conversão de áudio"
+---
+
+# Deploy e Produção - ApiTalk
+
+## Containerização com Docker
+
+### Dockerfile
+```dockerfile
+FROM node:18-alpine
+
+# Instalar FFmpeg
+RUN apk add --no-cache ffmpeg
+
+# Criar diretório da aplicação
+WORKDIR /usr/src/app
+
+# Copiar arquivos de dependências
+COPY package*.json ./
+
+# Instalar dependências
+RUN npm ci --only=production
+
+# Copiar código fonte
+COPY . .
+
+# Criar usuário não-root
+RUN addgroup -g 1001 -S nodejs
+RUN adduser -S apiuser -u 1001
+
+# Criar diretórios necessários
+RUN mkdir -p uploads logs && chown -R apiuser:nodejs uploads logs
+
+# Mudar para usuário não-root
+USER apiuser
+
+# Expor porta
+EXPOSE 3000
+
+# Comando de inicialização
+CMD ["node", "server.js"]
+```
+
+### docker-compose.yml
+```yaml
+version: '3.8'
+
+services:
+  api:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+    env_file:
+      - .env.production
+    volumes:
+      - ./uploads:/usr/src/app/uploads
+      - ./logs:/usr/src/app/logs
+    restart: unless-stopped
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf
+      - ./ssl:/etc/nginx/ssl
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+```
+
+## Configuração Nginx
+```nginx
+events {
+    worker_connections 1024;
+}
+
+http {
+    upstream api {
+        server api:3000;
+    }
+
+    # Rate limiting
+    limit_req_zone $binary_remote_addr zone=api:10m rate=10r/m;
+
+    server {
+        listen 80;
+        server_name yourdomain.com;
+        return 301 https://$server_name$request_uri;
+    }
+
+    server {
+        listen 443 ssl http2;
+        server_name yourdomain.com;
+
+        ssl_certificate /etc/nginx/ssl/cert.pem;
+        ssl_certificate_key /etc/nginx/ssl/key.pem;
+
+        client_max_body_size 30M;
+
+        location /api/ {
+            limit_req zone=api burst=20 nodelay;
+            
+            proxy_pass http://api;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            
+            # Timeout para uploads grandes
+            proxy_read_timeout 300s;
+            proxy_send_timeout 300s;
+        }
+
+        location /health {
+            proxy_pass http://api/api/v1/health;
+        }
+    }
+}
+```
+
+## Variáveis de Ambiente (.env.production)
+```env
+NODE_ENV=production
+PORT=3000
+
+# Logs
+LOG_LEVEL=warn
+LOG_DIR=/usr/src/app/logs
+
+# Rate Limiting
+RATE_LIMIT_WINDOW_MS=60000
+RATE_LIMIT_MAX_REQUESTS=50
+
+# Upload
+MAX_FILE_SIZE=26214400
+UPLOAD_DIR=/usr/src/app/uploads
+
+# Redis (para cache e sessions)
+REDIS_URL=redis://redis:6379
+
+# Speech Services
+GOOGLE_APPLICATION_CREDENTIALS=/usr/src/app/credentials/service-account.json
+OPENAI_API_KEY=${OPENAI_API_KEY}
+
+# CORS
+ALLOWED_ORIGINS=https://yourdomain.com,https://app.yourdomain.com
+
+# SSL/TLS
+FORCE_HTTPS=true
+```
+
+## Monitoramento e Logs
+
+### Winston Logger Configuração
+```javascript
+const winston = require('winston');
+
+const logger = winston.createLogger({
+  level: process.env.LOG_LEVEL || 'info',
+  format: winston.format.combine(
+    winston.format.timestamp(),
+    winston.format.errors({ stack: true }),
+    winston.format.json()
+  ),
+  defaultMeta: { service: 'apitalk' },
+  transports: [
+    new winston.transports.File({ 
+      filename: 'logs/error.log', 
+      level: 'error' 
+    }),
+    new winston.transports.File({ 
+      filename: 'logs/combined.log' 
+    })
+  ]
+});
+
+if (process.env.NODE_ENV !== 'production') {
+  logger.add(new winston.transports.Console({
+    format: winston.format.simple()
+  }));
+}
+```
+
+### Health Check Endpoint
+```javascript
+app.get('/api/v1/health', (req, res) => {
+  const health = {
+    status: 'healthy',
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    services: {
+      speechToText: 'operational',
+      storage: 'operational',
+      redis: 'operational'
+    }
+  };
+
+  res.status(200).json(health);
+});
+```
+
+## CI/CD Pipeline (GitHub Actions)
+```yaml
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+      - run: npm ci
+      - run: npm test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v0.1.5
+        with:
+          host: ${{ secrets.HOST }}
+          username: ${{ secrets.USERNAME }}
+          key: ${{ secrets.SSH_KEY }}
+          script: |
+            cd /opt/apitalk
+            git pull origin main
+            docker-compose down
+            docker-compose up -d --build
+```
+
+## Backup e Recuperação
+```bash
+#!/bin/bash
+# backup.sh - Script de backup
+
+DATE=$(date +%Y%m%d_%H%M%S)
+BACKUP_DIR="/backups"
+
+# Backup de logs
+tar -czf "$BACKUP_DIR/logs_$DATE.tar.gz" logs/
+
+# Backup de configurações
+cp .env.production "$BACKUP_DIR/env_$DATE.backup"
+
+# Limpeza de arquivos antigos (>7 dias)
+find uploads/ -type f -mtime +7 -delete
+find "$BACKUP_DIR" -type f -mtime +30 -delete
+```
+
+## Escalabilidade
+- Load balancer com múltiplas instâncias
+- Cache Redis para rate limiting
+- CDN para arquivos estáticos
+- Monitoramento com Prometheus/Grafana
+- Alertas automáticos para falhas

@@ -1,0 +1,168 @@
+---
+globs: tests/*.js,src/**/*.test.js
+description: "Testes e validação para API de conversão de áudio"
+---
+
+# Testes e Validação - ApiTalk
+
+## Estrutura de Testes
+
+### Configuração Jest (jest.config.js)
+```javascript
+module.exports = {
+  testEnvironment: 'node',
+  collectCoverageFrom: [
+    'src/**/*.js',
+    '!src/**/*.test.js'
+  ],
+  coverageDirectory: 'coverage',
+  coverageReporters: ['text', 'lcov', 'html'],
+  testMatch: [
+    '**/tests/**/*.js',
+    '**/*.test.js'
+  ]
+};
+```
+
+## Tipos de Testes
+
+### 1. Testes de Unidade
+```javascript
+// tests/unit/audio-validator.test.js
+const { validateAudioFile } = require('../../src/utils/audio-validator');
+
+describe('Audio Validator', () => {
+  test('deve aceitar arquivos WAV válidos', () => {
+    const mockFile = {
+      mimetype: 'audio/wav',
+      size: 1024000,
+      buffer: Buffer.from([0x52, 0x49, 0x46, 0x46])
+    };
+    expect(validateAudioFile(mockFile)).toBe(true);
+  });
+
+  test('deve rejeitar arquivos muito grandes', () => {
+    const mockFile = {
+      mimetype: 'audio/wav',
+      size: 30000000 // 30MB
+    };
+    expect(() => validateAudioFile(mockFile)).toThrow('Arquivo muito grande');
+  });
+});
+```
+
+### 2. Testes de Integração
+```javascript
+// tests/integration/transcription.test.js
+const request = require('supertest');
+const app = require('../../src/app');
+const path = require('path');
+
+describe('POST /api/v1/audio/transcribe', () => {
+  test('deve transcrever áudio WAV com sucesso', async () => {
+    const audioPath = path.join(__dirname, '../fixtures/sample.wav');
+    
+    const response = await request(app)
+      .post('/api/v1/audio/transcribe')
+      .attach('audio', audioPath)
+      .expect(200);
+
+    expect(response.body.success).toBe(true);
+    expect(response.body.data.transcription).toBeDefined();
+    expect(response.body.data.confidence).toBeGreaterThan(0);
+  });
+
+  test('deve falhar com formato inválido', async () => {
+    const response = await request(app)
+      .post('/api/v1/audio/transcribe')
+      .attach('audio', Buffer.from('invalid'), 'test.txt')
+      .expect(400);
+
+    expect(response.body.success).toBe(false);
+    expect(response.body.error.code).toBe('INVALID_AUDIO_FORMAT');
+  });
+});
+```
+
+### 3. Testes de Performance
+```javascript
+// tests/performance/load.test.js
+describe('Performance Tests', () => {
+  test('deve processar múltiplos uploads simultaneamente', async () => {
+    const promises = Array(5).fill().map(() => 
+      request(app)
+        .post('/api/v1/audio/transcribe')
+        .attach('audio', './tests/fixtures/sample.wav')
+    );
+
+    const start = Date.now();
+    const responses = await Promise.all(promises);
+    const duration = Date.now() - start;
+
+    responses.forEach(response => {
+      expect(response.status).toBe(200);
+    });
+    expect(duration).toBeLessThan(30000); // 30 segundos
+  });
+});
+```
+
+## Fixtures de Teste
+```
+tests/
+├── fixtures/
+│   ├── sample.wav          # Áudio de teste válido
+│   ├── sample-long.mp3     # Áudio longo para testes
+│   ├── invalid-format.txt  # Arquivo inválido
+│   └── corrupted.wav       # Áudio corrompido
+├── unit/
+├── integration/
+└── performance/
+```
+
+## Validação de Esquemas
+```javascript
+// src/validation/schemas.js
+const Joi = require('joi');
+
+const transcriptionSchema = Joi.object({
+  file: Joi.object({
+    mimetype: Joi.string().valid(...ALLOWED_MIME_TYPES).required(),
+    size: Joi.number().max(MAX_FILE_SIZE).required()
+  }).required(),
+  language: Joi.string().valid('pt-BR', 'en-US', 'es-ES').default('pt-BR')
+});
+```
+
+## Mocks para Desenvolvimento
+```javascript
+// tests/mocks/speech-service.js
+class MockSpeechService {
+  async transcribe(audioBuffer) {
+    return {
+      transcription: 'Texto mock para testes',
+      confidence: 0.95,
+      language: 'pt-BR'
+    };
+  }
+}
+```
+
+## Scripts de Teste
+```json
+{
+  "scripts": {
+    "test": "jest",
+    "test:unit": "jest tests/unit",
+    "test:integration": "jest tests/integration",
+    "test:coverage": "jest --coverage",
+    "test:watch": "jest --watch"
+  }
+}
+```
+
+## Validação Contínua
+- Pre-commit hooks com testes
+- Pipeline CI/CD com validação
+- Cobertura mínima de 80%
+- Testes de regressão automatizados

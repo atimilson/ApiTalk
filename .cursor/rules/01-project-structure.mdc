@@ -1,0 +1,38 @@
+---
+alwaysApply: true
+description: "Estrutura do projeto para API de conversão de áudio em texto"
+---
+
+# Estrutura do Projeto - ApiTalk
+
+## Arquitetura Principal
+Este projeto implementa uma API REST que recebe arquivos de áudio de aplicativos Expo e converte em texto usando Node.js e Express.
+
+### Estrutura de Diretórios Recomendada
+```
+ApiTalk/
+├── src/
+│   ├── controllers/     # Controladores da API
+│   ├── services/        # Serviços de conversão de áudio
+│   ├── middlewares/     # Middlewares personalizados
+│   ├── utils/           # Utilitários e helpers
+│   ├── config/          # Configurações da aplicação
+│   └── routes/          # Definições de rotas
+├── uploads/             # Diretório temporário para uploads
+├── tests/               # Testes automatizados
+├── docs/                # Documentação da API
+├── .env.example         # Exemplo de variáveis de ambiente
+├── .gitignore           # Arquivos ignorados pelo Git
+├── package.json         # Dependências e scripts
+└── server.js           # Ponto de entrada da aplicação
+```
+
+## Arquivos Principais
+- **[server.js](mdc:server.js)**: Ponto de entrada principal da aplicação
+- **[package.json](mdc:package.json)**: Configuração de dependências e scripts npm
+
+## Convenções de Nomenclatura
+- Use camelCase para variáveis e funções JavaScript
+- Use kebab-case para nomes de arquivos
+- Use PascalCase para nomes de classes
+- Prefixe rotas da API com `/api/v1/`

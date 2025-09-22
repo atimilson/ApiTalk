@@ -1,0 +1,75 @@
+---
+globs: src/routes/*.js,src/controllers/*.js
+description: "Design da API REST para conversão de áudio em texto"
+---
+
+# Design da API REST - Conversão de Áudio para Texto
+
+## Endpoints Principais
+
+### POST /api/v1/audio/transcribe
+Endpoint principal para conversão de áudio em texto.
+
+**Request:**
+- Content-Type: `multipart/form-data`
+- Campo: `audio` (arquivo de áudio)
+- Formatos suportados: wav, mp3, m4a, ogg
+- Tamanho máximo: 25MB
+- Headers opcionais:
+  - `Accept-Language`: idioma para transcrição (pt-BR, en-US, es-ES)
+
+**Response Success (200):**
+```json
+{
+  "success": true,
+  "data": {
+    "transcription": "Texto transcrito do áudio",
+    "confidence": 0.95,
+    "language": "pt-BR",
+    "duration": 12.5,
+    "processedAt": "2025-09-22T08:58:00Z"
+  }
+}
+```
+
+**Response Error (400/500):**
+```json
+{
+  "success": false,
+  "error": {
+    "code": "INVALID_AUDIO_FORMAT",
+    "message": "Formato de áudio não suportado",
+    "details": "Formatos aceitos: wav, mp3, m4a, ogg"
+  }
+}
+```
+
+### GET /api/v1/health
+Endpoint de verificação de saúde da API.
+
+**Response:**
+```json
+{
+  "status": "healthy",
+  "timestamp": "2025-09-22T08:58:00Z",
+  "services": {
+    "speechToText": "operational",
+    "storage": "operational"
+  }
+}
+```
+
+## Padrões de Resposta
+- Sempre use status HTTP apropriados
+- Estrutura consistente: `{ success: boolean, data?: object, error?: object }`
+- Timestamps em formato ISO 8601
+- Campos de erro padronizados: code, message, details
+
+## Rate Limiting
+- 100 requisições por minuto por IP
+- 10 conversões por minuto para arquivos grandes (>5MB)
+
+## Validações
+- Validar formato e tamanho do arquivo
+- Verificar duração máxima do áudio (5 minutos)
+- Sanitizar entrada e saída

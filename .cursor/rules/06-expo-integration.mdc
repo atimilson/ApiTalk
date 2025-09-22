@@ -1,0 +1,238 @@
+---
+globs: docs/*.md,README.md
+description: "Integração da API com aplicativos Expo React Native"
+---
+
+# Integração com Expo - ApiTalk
+
+## Configuração no Cliente Expo
+
+### Dependências do Expo
+```bash
+# Instalação das dependências no app Expo
+expo install expo-av expo-file-system expo-document-picker
+npm install axios
+```
+
+### Gravação de Áudio (Expo AV)
+```javascript
+import { Audio } from 'expo-av';
+
+export class AudioRecorder {
+  constructor() {
+    this.recording = null;
+  }
+
+  async startRecording() {
+    try {
+      await Audio.requestPermissionsAsync();
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
+      });
+
+      const { recording } = await Audio.Recording.createAsync(
+        Audio.RECORDING_OPTIONS_PRESET_HIGH_QUALITY
+      );
+      this.recording = recording;
+    } catch (err) {
+      console.error('Falha ao iniciar gravação', err);
+    }
+  }
+
+  async stopRecording() {
+    try {
+      await this.recording.stopAndUnloadAsync();
+      const uri = this.recording.getURI();
+      this.recording = null;
+      return uri;
+    } catch (err) {
+      console.error('Falha ao parar gravação', err);
+    }
+  }
+}
+```
+
+### Cliente de API para Expo
+```javascript
+import axios from 'axios';
+import * as FileSystem from 'expo-file-system';
+
+const API_BASE_URL = 'http://your-api-domain.com/api/v1';
+
+export class AudioTranscriptionService {
+  static async transcribeAudio(audioUri, language = 'pt-BR') {
+    try {
+      const formData = new FormData();
+      
+      // Preparar arquivo para upload
+      formData.append('audio', {
+        uri: audioUri,
+        type: 'audio/m4a',
+        name: 'recording.m4a',
+      });
+
+      const response = await axios.post(
+        `${API_BASE_URL}/audio/transcribe`,
+        formData,
+        {
+          headers: {
+            'Content-Type': 'multipart/form-data',
+            'Accept-Language': language,
+          },
+          timeout: 30000, // 30 segundos
+        }
+      );
+
+      return response.data;
+    } catch (error) {
+      console.error('Erro na transcrição:', error);
+      throw new Error('Falha na transcrição do áudio');
+    }
+  }
+}
+```
+
+### Hook React para Gravação
+```javascript
+import { useState, useRef } from 'react';
+import { AudioRecorder, AudioTranscriptionService } from '../services';
+
+export const useAudioRecording = () => {
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcription, setTranscription] = useState('');
+  const recorderRef = useRef(new AudioRecorder());
+
+  const startRecording = async () => {
+    try {
+      await recorderRef.current.startRecording();
+      setIsRecording(true);
+    } catch (error) {
+      console.error('Erro ao iniciar gravação:', error);
+    }
+  };
+
+  const stopAndTranscribe = async (language = 'pt-BR') => {
+    try {
+      setIsRecording(false);
+      setIsTranscribing(true);
+      
+      const audioUri = await recorderRef.current.stopRecording();
+      const result = await AudioTranscriptionService.transcribeAudio(audioUri, language);
+      
+      setTranscription(result.data.transcription);
+      return result;
+    } catch (error) {
+      console.error('Erro na transcrição:', error);
+    } finally {
+      setIsTranscribing(false);
+    }
+  };
+
+  return {
+    isRecording,
+    isTranscribing,
+    transcription,
+    startRecording,
+    stopAndTranscribe,
+  };
+};
+```
+
+## Componente de Interface
+```javascript
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useAudioRecording } from '../hooks/useAudioRecording';
+
+export const VoiceRecorder = () => {
+  const { 
+    isRecording, 
+    isTranscribing, 
+    transcription, 
+    startRecording, 
+    stopAndTranscribe 
+  } = useAudioRecording();
+
+  return (
+    <View style={styles.container}>
+      <TouchableOpacity
+        style={[styles.button, isRecording && styles.recording]}
+        onPress={isRecording ? stopAndTranscribe : startRecording}
+        disabled={isTranscribing}
+      >
+        <Text style={styles.buttonText}>
+          {isRecording ? 'Parar Gravação' : 'Iniciar Gravação'}
+        </Text>
+      </TouchableOpacity>
+
+      {isTranscribing && (
+        <Text style={styles.status}>Transcrevendo áudio...</Text>
+      )}
+
+      {transcription && (
+        <View style={styles.transcriptionContainer}>
+          <Text style={styles.transcriptionLabel}>Transcrição:</Text>
+          <Text style={styles.transcription}>{transcription}</Text>
+        </View>
+      )}
+    </View>
+  );
+};
+```
+
+## Configurações de Rede Expo
+```json
+// app.json ou expo.json
+{
+  "expo": {
+    "name": "AudioTranscription",
+    "slug": "audio-transcription",
+    "platforms": ["ios", "android"],
+    "ios": {
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Este app precisa acessar o microfone para gravar áudio."
+      }
+    },
+    "android": {
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.INTERNET"
+      ]
+    }
+  }
+}
+```
+
+## Tratamento de Erros no Cliente
+```javascript
+export const handleApiError = (error) => {
+  if (error.response) {
+    // Erro da API
+    const { status, data } = error.response;
+    switch (status) {
+      case 400:
+        return 'Formato de áudio inválido';
+      case 413:
+        return 'Arquivo muito grande';
+      case 429:
+        return 'Muitas tentativas. Tente novamente em alguns minutos';
+      case 500:
+        return 'Erro no servidor. Tente novamente';
+      default:
+        return data.error?.message || 'Erro desconhecido';
+    }
+  } else if (error.request) {
+    return 'Sem conexão com o servidor';
+  } else {
+    return 'Erro na configuração da requisição';
+  }
+};
+```
+
+## Otimizações de Performance
+- Compressão de áudio antes do upload
+- Upload em chunks para arquivos grandes
+- Cache de transcrições localmente
+- Retry automático em caso de falha de rede

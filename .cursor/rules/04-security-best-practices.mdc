@@ -1,0 +1,118 @@
+---
+globs: src/middlewares/*.js,src/utils/*.js
+description: "Segurança e melhores práticas para API de conversão de áudio"
+---
+
+# Segurança e Melhores Práticas - ApiTalk
+
+## Segurança de Upload
+
+### Validação de Arquivos
+```javascript
+// Tipos MIME permitidos
+const ALLOWED_MIME_TYPES = [
+  'audio/wav',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/webm'
+];
+
+// Validação de assinatura de arquivo (magic numbers)
+const FILE_SIGNATURES = {
+  'audio/wav': [0x52, 0x49, 0x46, 0x46],
+  'audio/mpeg': [0xFF, 0xFB],
+  'audio/mp4': [0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70]
+};
+```
+
+### Configuração Multer Segura
+```javascript
+const multer = require('multer');
+const path = require('path');
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, process.env.UPLOAD_DIR);
+  },
+  filename: (req, file, cb) => {
+    // Nome único e seguro
+    const uniqueName = `${Date.now()}-${Math.round(Math.random() * 1E9)}`;
+    cb(null, `${uniqueName}${path.extname(file.originalname)}`);
+  }
+});
+```
+
+## Headers de Segurança (Helmet)
+```javascript
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      connectSrc: ["'self'"]
+    }
+  },
+  hsts: {
+    maxAge: 31536000,
+    includeSubDomains: true
+  }
+}));
+```
+
+## Rate Limiting Configurado
+```javascript
+const rateLimit = require('express-rate-limit');
+
+// Rate limiting geral
+const generalLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutos
+  max: 100, // máximo 100 requests por IP
+  message: 'Muitas tentativas, tente novamente em 15 minutos'
+});
+
+// Rate limiting para uploads
+const uploadLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minuto
+  max: 5, // máximo 5 uploads por minuto
+  message: 'Limite de uploads excedido'
+});
+```
+
+## Limpeza de Arquivos Temporários
+- Remover arquivos após processamento
+- Cleanup automático de arquivos órfãos
+- Rotação de logs
+- Monitoramento de espaço em disco
+
+## Validação de Entrada
+```javascript
+const Joi = require('joi');
+
+const audioUploadSchema = Joi.object({
+  language: Joi.string().valid('pt-BR', 'en-US', 'es-ES').default('pt-BR'),
+  returnConfidence: Joi.boolean().default(false)
+});
+```
+
+## Logs de Segurança
+- Log de todas as tentativas de upload
+- Log de falhas de autenticação
+- Log de rate limiting
+- Monitoramento de padrões suspeitos
+
+## CORS Configurado
+```javascript
+const cors = require('cors');
+
+app.use(cors({
+  origin: process.env.ALLOWED_ORIGINS?.split(',') || ['http://localhost:19006'],
+  methods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type', 'Accept', 'Accept-Language']
+}));
+```
+
+## Sanitização
+- Sanitizar nomes de arquivos
+- Validar parâmetros de entrada
+- Escapar saídas JSON
+- Validar tamanho e duração do áudio
